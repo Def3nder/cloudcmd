@@ -18,6 +18,8 @@
     "port": 8000,
     "ip": null,
     "root": "/",
+    "trash": false,
+    "trashPath": "",
     "prefix": "",
     "prefixSocket": "",
     "contact": true,

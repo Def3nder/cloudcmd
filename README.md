@@ -39,6 +39,36 @@ cloudcmd
 
 Open url `http://localhost:8000` in browser.
 
+### Server-side trash
+
+Set `trash: true` and an absolute `trashPath` in the server configuration,
+or start Cloud Commander with `--trash --trash-path /data/trash`. Trash is
+disabled by default.
+
+Use an explicit file panel root and an existing, private trash directory on
+the same filesystem. For example, mount `/data` once and use `/data/files`
+as the root and `/data/trash` as the trash directory. Keep the trash outside
+the file panel root and the application files. On Unix, give the server user
+ownership and mode `0700`. On Windows, restrict access with filesystem ACLs.
+Use a persistent volume for the trash. Trash requires a version of
+`restafary` that exports `supportsRemoveHook`.
+
+With trash enabled, file panel deletes and HTTP DELETE requests move items
+into the trash. A move across filesystems fails with the original intact.
+The server API provides:
+
+| Request | Action |
+|---|---|
+| `GET /api/v1/trash` | List entries with their IDs, original paths within the root, and deletion times. |
+| `POST /api/v1/trash/copy` | Copy an entry using `{"id":"…","to":"/destination"}`. Keep the trash entry. |
+| `POST /api/v1/trash/restore` | Restore an entry using `{"id":"…"}` to its original directory. |
+
+Copy and restore require an existing destination directory and a free name.
+Send POST requests with `Content-Type: application/json`.
+Restore copies the contents before removing the trash entry. A failed
+directory transfer can leave a partial destination, with the original entry
+still in the trash. This API has no automatic purge.
+
 ### View
 
 You will see something similar to this.

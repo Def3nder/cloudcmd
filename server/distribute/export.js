@@ -22,6 +22,8 @@ const omitList = [
     'ip',
     'port',
     'root',
+    'trash',
+    'trashPath',
     'import',
     'importUrl',
     'importToken',
