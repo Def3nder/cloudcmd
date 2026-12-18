@@ -55,6 +55,13 @@ Use a persistent volume for the trash. Trash requires a version of
 
 With trash enabled, file panel deletes and HTTP DELETE requests move items
 into the trash. A move across filesystems fails with the original intact.
+
+Choose **Open Trash** from a panel's context menu. The list shows when each
+item was deleted, and the original path of the selected item appears below
+the list. Press **F5** to copy that item into the other panel's directory,
+or choose **Restore** from its context menu to return it to its original
+location. **Close Trash** returns the panel to its previous directory.
+
 The server API provides:
 
 | Request | Action |
