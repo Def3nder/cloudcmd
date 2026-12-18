@@ -30,7 +30,7 @@
 #
 # Aufruf als normaler Benutzer (nicht root):  ./install.sh
 # Optional:
-#   FM_PASSWORD='…' ./install.sh                # Anmeldepasswort vorgeben (mind. 12 Zeichen; ohne Angabe: Abfrage bzw. Zufallswert)
+#   FM_PASSWORD='…' ./install.sh                # Anmeldepasswort vorgeben (mind. 8 Zeichen; ohne Angabe: Abfrage bzw. Zufallswert)
 #   FM_USER=name   ./install.sh                 # Anmeldename (Standard: der aufrufende Benutzer)
 #   ALLOW_FROM=192.168.1.0/24 PORT=3010 ./install.sh   # erlaubtes Netz für die UFW-Regel ('-' = keine Regel), Port
 #   TRASH=0 ./install.sh                        # Papierkorb ausgeschaltet (Löschen ist dann endgültig)
@@ -56,9 +56,9 @@ readonly UNIT_FILE="/etc/systemd/system/${SERVICE}.service"
 readonly SUDOERS="${SUDOERS:-1}"
 readonly TRASH="${TRASH:-1}"
 readonly SUDOERS_FILE="/etc/sudoers.d/${SERVICE}"
-# Anmeldepasswort: mindestens 12 Zeichen, ohne Anführungszeichen, Backslash, $, Leerzeichen und Backtick (steht
+# Anmeldepasswort: mindestens 8 Zeichen, ohne Anführungszeichen, Backslash, $, Leerzeichen und Backtick (steht
 # in der systemd-Umgebungsdatei in "…").
-readonly PASSWORD_PATTERN='^[A-Za-z0-9._~!@#%^*+=:,/?-]{12,}$'
+readonly PASSWORD_PATTERN='^[A-Za-z0-9._~!@#%^*+=:,/?-]{8,}$'
 # Diese Werte müssen in der Konfiguration stehen, sonst startet der Dienst nicht (Sicherheitsgrenze).
 readonly REQUIRED_SETTINGS=(
   CLOUDCMD_AUTH=true
@@ -135,7 +135,7 @@ generated_password=''
 if [[ ! -f "$ENV_FILE" ]]; then
   [[ "$username" =~ ^[A-Za-z0-9._-]+$ ]] || fail "Ungültiger Anmeldename: $username"
   if [[ -z "$password" && -t 0 ]]; then
-    read -r -s -p 'Passwort für Cloud Commander (mind. 12 Zeichen; Enter = zufällig erzeugen): ' password
+    read -r -s -p 'Passwort für Cloud Commander (mind. 8 Zeichen; Enter = zufällig erzeugen): ' password
     echo
     if [[ -n "$password" ]]; then
       read -r -s -p 'Passwort wiederholen: ' password_again
@@ -148,7 +148,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
     generated_password="$password"
   fi
   [[ "$password" =~ $PASSWORD_PATTERN ]] \
-    || fail 'Das Passwort braucht mindestens 12 Zeichen aus A-Z a-z 0-9 und . _ ~ ! @ # % ^ * + = : , / ? - (keine Leerzeichen, Anführungszeichen, \ oder $).'
+    || fail 'Das Passwort braucht mindestens 8 Zeichen aus A-Z a-z 0-9 und . _ ~ ! @ # % ^ * + = : , / ? - (keine Leerzeichen, Anführungszeichen, \ oder $).'
 fi
 
 # Sudo-Passwort jetzt abfragen, nicht mitten im Ablauf.
@@ -229,7 +229,7 @@ if [[ "$(env_value CLOUDCMD_TRASH)" == true ]]; then
   [[ "$(env_value CLOUDCMD_TRASH_PATH)" == "$TRASH_DIR" ]] || fail "$ENV_FILE muss CLOUDCMD_TRASH_PATH=$TRASH_DIR enthalten (angelegt und geschützt von install.sh)."
 fi
 [[ -n "$(env_value CLOUDCMD_USERNAME)" ]] || fail "$ENV_FILE enthält keinen CLOUDCMD_USERNAME."
-[[ "$(env_value CLOUDCMD_PASSWORD)" =~ $PASSWORD_PATTERN ]] || fail "$ENV_FILE enthält kein CLOUDCMD_PASSWORD mit mindestens 12 Zeichen (erlaubte Zeichen: siehe PASSWORD_PATTERN in install.sh)."
+[[ "$(env_value CLOUDCMD_PASSWORD)" =~ $PASSWORD_PATTERN ]] || fail "$ENV_FILE enthält kein CLOUDCMD_PASSWORD mit mindestens 8 Zeichen (erlaubte Zeichen: siehe PASSWORD_PATTERN in install.sh)."
 service_port=$(env_value PORT)
 [[ "$service_port" =~ ^[0-9]+$ ]] || fail "$ENV_FILE enthält keinen gültigen PORT."
 
