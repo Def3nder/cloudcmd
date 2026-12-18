@@ -8,6 +8,17 @@ import {tryToCatch} from 'try-to-catch';
 
 const isUndefined = (a) => typeof a === 'undefined';
 
+function getMessage({code, message}) {
+    if (code === 'EXDEV')
+        return 'Cannot move to trash across filesystems';
+    
+    // the message of this error names the filesystem and the reason, and nothing else
+    if (code === 'ENOTRASH')
+        return message;
+    
+    return 'Could not move to trash';
+}
+
 export const trashOperator = (remove) => (path, names) => {
     if (isUndefined(names)) {
         names = [
@@ -48,7 +59,7 @@ export const trashOperator = (remove) => (path, names) => {
             
             if (error) {
                 paused = true;
-                const message = error.code === 'EXDEV' ? 'Cannot move to trash across filesystems' : 'Could not move to trash';
+                const message = getMessage(error);
                 
                 operator.emit('error', {code: error.code || 'EIO', path: `${message} (${name})`}, name);
                 break;

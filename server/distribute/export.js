@@ -24,6 +24,7 @@ const omitList = [
     'root',
     'trash',
     'trashPath',
+    'trashPerFilesystem',
     'import',
     'importUrl',
     'importToken',

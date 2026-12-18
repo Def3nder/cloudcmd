@@ -33,6 +33,10 @@ const errors = {
         409,
         'Transfer stopped. A partial target may remain. The trash entry was retained.',
     ],
+    ENOTRASH: [
+        500,
+        'Cannot create a trash folder on this filesystem',
+    ],
     ENOTSUP: [
         422,
         'This file type is not supported',

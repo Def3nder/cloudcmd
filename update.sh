@@ -83,7 +83,9 @@ http_code() {
 }
 
 # Der Papierkorb des Forks verschiebt per Umbenennen: nur im selben Dateisystem wie $TRASH_DIR, und die echten Pfade
-# müssen unter der Wurzel liegen. Hier wird gemeldet, was davon unter $FILES_DIR nicht stimmt (nur die erste Ebene).
+# müssen unter der Wurzel liegen. Mit CLOUDCMD_TRASH_PER_FILESYSTEM=true hat jede eingehängte Disk einen eigenen Papierkorb
+# (.Trash-<uid> oben in der Disk). Hier wird gemeldet, was unter $FILES_DIR nicht stimmt (nur die erste Ebene; Disks, die
+# systemd per BindPaths nur im Namensraum des Dienstes einhängt, sieht dieses Skript nicht).
 check_trash_layout() {
   local trash_dev entry entry_dev
   trash_dev=$(stat -c %d -- "$TRASH_DIR")
@@ -96,7 +98,11 @@ check_trash_layout() {
     [[ -d "$entry" ]] || continue
     entry_dev=$(stat -c %d -- "$entry")
     if [[ "$entry_dev" != "$trash_dev" ]]; then
-      log_warn "WARNUNG: $entry liegt auf einem anderen Dateisystem als der Papierkorb $TRASH_DIR – Löschen dort scheitert (\"Cannot move to trash across filesystems\"), die Datei bleibt unverändert."
+      if (( trash_per_filesystem )); then
+        log "$entry liegt auf einem anderen Dateisystem als $TRASH_DIR – dort legt der Dienst den Papierkorb .Trash-<uid> an (Disk muss beschreibbar sein)."
+      else
+        log_warn "WARNUNG: $entry liegt auf einem anderen Dateisystem als der Papierkorb $TRASH_DIR – Löschen dort scheitert (\"Cannot move to trash across filesystems\"), die Datei bleibt unverändert. Abhilfe: CLOUDCMD_TRASH_PER_FILESYSTEM=true in $ENV_FILE."
+      fi
     fi
     if [[ ! -w "$entry" ]]; then
       log_warn "WARNUNG: $entry ist für $(id -un) nicht beschreibbar (Eigentümer prüfen)."
@@ -124,8 +130,10 @@ for setting in CLOUDCMD_AUTH=true CLOUDCMD_CONSOLE=false CLOUDCMD_TERMINAL=false
   [[ "$(env_value "${setting%%=*}")" == "${setting#*=}" ]] || fail "$ENV_FILE muss ${setting} enthalten (Sicherheitsgrenze, siehe install.sh)."
 done
 trash_enabled=0
+trash_per_filesystem=0
 if [[ "$(env_value CLOUDCMD_TRASH)" == true ]]; then
   trash_enabled=1
+  if [[ "$(env_value CLOUDCMD_TRASH_PER_FILESYSTEM)" == true ]]; then trash_per_filesystem=1; fi
   [[ "$(env_value CLOUDCMD_TRASH_PATH)" == "$TRASH_DIR" ]] || fail "$ENV_FILE muss CLOUDCMD_TRASH_PATH=$TRASH_DIR enthalten."
   [[ -d "$TRASH_DIR" ]] || fail "Papierkorb $TRASH_DIR fehlt (./install.sh ausführen)."
 fi
