@@ -20,7 +20,13 @@ const Path = fullstore();
 
 Path('/');
 
+// the trash folder of a filesystem, see trashPerFilesystem
+const isTrashFolder = (name) => /^\.Trash-\d+$/.test(name);
+
 const filterOutDotFiles = ({showDotFiles}) => ({name}) => {
+    if (isTrashFolder(name))
+        return false;
+    
     if (showDotFiles)
         return true;
     

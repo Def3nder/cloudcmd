@@ -186,8 +186,10 @@ process, which includes bind mounts of a systemd unit.
   delete fails and the original stays. Nothing is deleted for good.
 - An existing `.Trash-<uid>` that is a link, not a directory, owned by someone
   else or open to the group or others is refused.
-- The folder lies inside the root and shows in the file panel when dot files
-  are shown. Moving that folder or anything in it to the trash is refused. Other programs that
+- The folder lies inside the root. The file panel hides folders named
+  `.Trash-<number>`, also when dot files are shown. This only affects the list:
+  the folder can still be reached by its path. Moving that folder or anything
+  in it to the trash is refused. Other programs that
   read the disk should skip folders that start with a dot.
 - **Open Trash** lists the entries of all trash folders together. Entries of
   another filesystem show the folder where the trash lives, and their IDs start
