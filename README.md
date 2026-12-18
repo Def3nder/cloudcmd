@@ -35,8 +35,19 @@ npm install 'git+https://github.com/Def3nder/cloudcmd.git#master'
 ```
 
 The Git installation builds the browser assets and installs the pinned
-DELETE hook from `Def3nder/node-restafary`. From a local clone of `master`,
+`restafary` fork from `Def3nder/node-restafary` (branch `trash-windows-root`:
+DELETE hook and absolute Windows root paths). From a local clone of `master`,
 `npm install --include=dev` installs the dependencies and builds the assets.
+
+npm 12 blocks Git and URL dependencies by default. The fork and `restafary`
+are both such dependencies, so allow them for this one command:
+
+```sh
+npm install --allow-git=all --allow-remote=all 'git+https://github.com/Def3nder/cloudcmd.git#master'
+```
+
+From a local clone, `npm install --include=dev --allow-remote=root` is enough.
+With npm 11 or older, the flags are not needed.
 
 ```sh
 install -d -m 0700 "$HOME/cloudcmd-data/files" "$HOME/cloudcmd-data/trash"
