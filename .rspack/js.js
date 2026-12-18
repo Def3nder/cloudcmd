@@ -1,4 +1,4 @@
-import {resolve, sep} from 'node:path';
+import {relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {env} from 'node:process';
 import {rspack} from '@rspack/core';
@@ -22,7 +22,7 @@ const dir = './client';
 const {NODE_ENV} = env;
 const isDev = NODE_ENV === 'development';
 
-const rootDir = new URL('..', import.meta.url).pathname;
+const rootDir = fileURLToPath(new URL('..', import.meta.url));
 const dist = resolve(rootDir, 'dist');
 const distDev = resolve(rootDir, 'dist-dev');
 const devtool = isDev ? 'eval' : 'source-map';
@@ -34,7 +34,7 @@ const noParse = (a) => a.endsWith('.spec.js');
 // uses it) keeps going through babel-loader. Everything else uses
 // Rspack's built-in SWC loader, which is the main source of the speedup.
 const rules = [{
-    test: /sw\/sw\.js$/,
+    test: /sw[/\\]sw\.js$/,
     exclude: /node_modules/,
     loader: 'babel-loader',
 }, {
@@ -42,7 +42,7 @@ const rules = [{
     resolve: {
         fullySpecified: false,
     },
-    exclude: [/node_modules/, /sw\/sw\.js$/],
+    exclude: [/node_modules/, /sw[/\\]sw\.js$/],
     loader: 'builtin:swc-loader',
     options: {
         jsc: {
@@ -56,7 +56,7 @@ const rules = [{
     },
 }, {
     test: /\.css$/,
-    include: /node_modules\/aleman/,
+    include: /node_modules[/\\]aleman/,
     type: 'asset/source',
 }];
 
@@ -64,13 +64,13 @@ const plugins = [
     new NormalModuleReplacementPlugin(/^node:/, (resource) => {
         resource.request = resource.request.replace(/^node:/, '');
     }),
-    new ContextReplacementPlugin(/@putout\/engine-loader/, /NEVER_MATCH^/),
+    new ContextReplacementPlugin(/@putout[/\\]engine-loader/, /NEVER_MATCH^/),
     new IgnorePlugin({
         resourceRegExp: /hermes-parser/,
     }),
-    new NormalModuleReplacementPlugin(/esprima/, `${rootDir}.rspack/empty.js`),
-    new NormalModuleReplacementPlugin(/acorn-stage3/, `${rootDir}.rspack/empty.js`),
-    new NormalModuleReplacementPlugin(/tenko/, `${rootDir}.rspack/empty.js`),
+    new NormalModuleReplacementPlugin(/esprima/, resolve(rootDir, '.rspack/empty.js')),
+    new NormalModuleReplacementPlugin(/acorn-stage3/, resolve(rootDir, '.rspack/empty.js')),
+    new NormalModuleReplacementPlugin(/tenko/, resolve(rootDir, '.rspack/empty.js')),
     new EnvironmentPlugin({
         NODE_ENV,
     }),
@@ -88,7 +88,7 @@ const isUser = (issuer) => /\/node_modules\/aleman\/|\/client\/|\/common\//.test
 const isPutoutModule = (issuer) => issuer.endsWith('/client/modules/putout.js');
 
 function putoutExternal({request, contextInfo}, callback) {
-    const {issuer} = contextInfo;
+    const issuer = (contextInfo.issuer || '').replaceAll('\\', '/');
     
     if (!EXTERNALS[request] || !isUser(issuer) || isPutoutModule(issuer))
         return callback();
@@ -155,7 +155,7 @@ export default {
             'path': resolveModule('path-browserify'),
             'process': resolveModule('process/browser'),
             'process/browser': resolveModule('process/browser'),
-            'util': resolveModule('util'),
+            'util': resolveModule('util/util.js'),
             'module': false,
         },
     },
@@ -224,6 +224,6 @@ export default {
 };
 
 function devtoolModuleFilenameTemplate(info) {
-    const resource = info.absoluteResourcePath.replace(rootDir + sep, '');
+    const resource = relative(rootDir, info.absoluteResourcePath).replaceAll('\\', '/');
     return `file://cloudcmd/${resource}`;
 }

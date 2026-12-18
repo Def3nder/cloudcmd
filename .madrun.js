@@ -66,7 +66,7 @@ export default {
     'watch:fix:lint': async () => `nodemon -w client -w server -w test -w common -x '${await run('fix:lint')}'`,
     'build': async () => run('6to5:*'),
     'build:dev': async () => run('build:client:dev'),
-    'build:client': () => run('6to5:client'),
+    'build:client': () => 'node .rspack/build-client.js',
     'build:client:dev': () => run('6to5:client:dev'),
     'heroku-postbuild': () => run('6to5:client'),
 };

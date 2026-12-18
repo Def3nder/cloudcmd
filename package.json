@@ -80,9 +80,10 @@
     "watch:fix:lint": "madrun watch:fix:lint",
     "build": "madrun build",
     "build:dev": "madrun build:dev",
-    "build:client": "madrun build:client",
+    "build:client": "node .rspack/build-client.js",
     "build:client:dev": "madrun build:client:dev",
-    "heroku-postbuild": "madrun heroku-postbuild"
+    "heroku-postbuild": "madrun heroku-postbuild",
+    "prepare": "npm run build:client"
   },
   "directories": {
     "man": "man"
@@ -139,7 +140,7 @@
     "qword": "^2.0.0",
     "redzip": "^4.13.0",
     "rendy": "^5.0.0",
-    "restafary": "^13.0.1",
+    "restafary": "https://codeload.github.com/Def3nder/node-restafary/tar.gz/eff4235703513dd6173f26df5a8a3ec56f719bd2",
     "shortdate": "^2.0.0",
     "socket.io": "^4.0.0",
     "socket.io-client": "^4.0.1",

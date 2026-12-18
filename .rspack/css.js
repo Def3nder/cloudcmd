@@ -12,7 +12,7 @@ const plugins = [
 
 const rules = [{
     test: /\.css$/i,
-    exclude: /node_modules\/aleman/,
+    exclude: /node_modules[/\\]aleman/,
     use: [CssExtractRspackPlugin.loader, {
         loader: 'css-loader',
         options: {

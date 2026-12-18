@@ -23,6 +23,40 @@
 
 ## Install
 
+### Install the fork on an LXC
+
+Use Node.js 24.24.0 or newer, npm, and Git in the container. Run the
+installation as the account that will run Cloud Commander.
+
+```sh
+mkdir -p "$HOME/cloudcmd-app"
+cd "$HOME/cloudcmd-app"
+npm install 'git+https://github.com/Def3nder/cloudcmd.git#master'
+```
+
+The Git installation builds the browser assets and installs the pinned
+DELETE hook from `Def3nder/node-restafary`. From a local clone of `master`,
+`npm install --include=dev` installs the dependencies and builds the assets.
+
+```sh
+install -d -m 0700 "$HOME/cloudcmd-data/files" "$HOME/cloudcmd-data/trash"
+IP=127.0.0.1 "$HOME/cloudcmd-app/node_modules/.bin/cloudcmd" \
+    --port 8000 --no-open --no-console --no-terminal \
+    --root "$HOME/cloudcmd-data/files" --trash --trash-path "$HOME/cloudcmd-data/trash"
+```
+
+Use existing data directories if they meet the requirements below. The
+example binds to the container's loopback interface. To open it from another
+computer, forward the port through an SSH connection to the container.
+
+```sh
+ssh -N -L 8000:127.0.0.1:8000 user@LXC_IP
+```
+
+Open `http://127.0.0.1:8000` on your computer.
+
+### Install the published upstream package
+
 ```
 npm i cloudcmd -g
 ```
