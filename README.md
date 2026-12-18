@@ -25,8 +25,39 @@
 
 ### Install the fork on an LXC
 
-Use Node.js 24.24.0 or newer, npm, and Git in the container. Run the
-installation as the account that will run Cloud Commander.
+#### As a service with `install.sh` and `update.sh` (Debian LXC, systemd)
+
+Use Node.js 24.24.0 or newer, npm, Git, and curl in the container. Run the
+scripts as the account that will run Cloud Commander (not as root).
+
+```sh
+sudo install -d -o "$USER" -g "$USER" /opt/cloudcmd
+git clone https://github.com/Def3nder/cloudcmd.git /opt/cloudcmd
+cd /opt/cloudcmd && ./install.sh
+```
+
+`install.sh` creates `/var/lib/cloudcmd/files-root` (the file panel root),
+`/var/lib/cloudcmd/trash` (mode 0700, owned by the service account) and
+`/var/lib/cloudcmd/home`, writes `/etc/cloudcmd/cloudcmd.env` (login required,
+console, terminal and config dialog off, trash on), installs the systemd unit
+`cloudcmd` (it may write only below `/var/lib/cloudcmd`), a sudo rule for
+starting and stopping just that service, and a UFW rule for your LAN (default
+`192.168.1.0/24`, port 3010), then runs `update.sh`. Set a password with
+`FM_PASSWORD=…`, skip the trash with `TRASH=0`.
+
+`update.sh` pulls `master`, runs `npm install --include=dev` (npm builds the browser
+assets with the `prepare` script, a few minutes), prunes the build tools, restarts
+the service and checks that the login works (401 without, 200 with credentials),
+that the root is readable and that the trash answers. `FORCE=1 ./update.sh` runs
+even without a new commit.
+
+Keep Cloud Commander in the LAN or behind a VPN. It can write and delete
+everything in the root. The trash only works for files on the same filesystem as
+`/var/lib/cloudcmd/trash`; a disk mounted below `files-root` has its own filesystem,
+so deleting there fails with "Cannot move to trash across filesystems" (the file
+stays). `update.sh` reports such cases.
+
+#### By hand
 
 ```sh
 mkdir -p "$HOME/cloudcmd-app"
@@ -38,7 +69,6 @@ The Git installation builds the browser assets and installs the pinned
 `restafary` fork from `Def3nder/node-restafary` (branch `trash-windows-root`:
 DELETE hook and absolute Windows root paths). From a local clone of `master`,
 `npm install --include=dev` installs the dependencies and builds the assets.
-
 npm 12 blocks Git and URL dependencies by default. The fork and `restafary`
 are both such dependencies, so allow them for this one command:
 
