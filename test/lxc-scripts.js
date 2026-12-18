@@ -107,6 +107,12 @@ hasNot('install.sh: trash is not nested in the application', install, /^readonly
 has('install.sh: trash is on by default', install, /^readonly TRASH="\$\{TRASH:-1\}"$/m);
 has('install.sh: trash path in the configuration is checked', install, /muss CLOUDCMD_TRASH_PATH=\$TRASH_DIR enthalten/);
 has('update.sh: reports symlinks and other filesystems below the root', update, /check_trash_layout\(\) \{[\s\S]*?stat -c %d[\s\S]*?-L "\$entry"/);
+has('install.sh: a trash for each filesystem is on by default', install, /^readonly TRASH_PER_FILESYSTEM="\$\{TRASH_PER_FILESYSTEM:-1\}"$/m);
+has('install.sh: the value of the trash for each filesystem is checked', install, /TRASH_PER_FILESYSTEM muss 0 oder 1 sein/);
+has('install.sh: configuration sets the trash for each filesystem', install, /^CLOUDCMD_TRASH_PER_FILESYSTEM=\$\{trash_per_filesystem\}$/m);
+has('install.sh: the trash for each filesystem needs the trash', install, /if \(\( TRASH && TRASH_PER_FILESYSTEM \)\); then trash_per_filesystem=true; fi/);
+has('update.sh: reads the trash for each filesystem from the configuration', update, /CLOUDCMD_TRASH_PER_FILESYSTEM\)" == true/);
+has('update.sh: another filesystem is only a warning without the trash for each filesystem', update, /if \(\( trash_per_filesystem \)\); then\n\s+log [\s\S]*?else\n\s+log_warn "WARNUNG: \$entry liegt auf einem anderen Dateisystem/);
 
 same('install.sh: required settings', required, [
     'CLOUDCMD_AUTH=true',

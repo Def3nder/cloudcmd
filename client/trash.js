@@ -30,7 +30,7 @@ function button(text, action) {
     return node;
 }
 
-function row(entry) {
+function row(entry, withDisk) {
     const node = element('li', 'trash-row');
     const id = entry?.id || '';
     
@@ -47,6 +47,16 @@ function row(entry) {
     
     name.title = entry.name;
     date.dateTime = entry.deletedAt;
+    
+    if (withDisk) {
+        const disk = element('span', 'trash-disk reduce-text', entry.filesystem || '');
+        
+        disk.title = entry.filesystem || '';
+        node.append(name, disk, date);
+        
+        return node;
+    }
+    
     node.append(name, date);
     
     return node;
@@ -98,9 +108,10 @@ export function createTrashPanel({CloudCmd, DOM}) {
         const {origin} = view;
         
         view.current = node.dataset.trashId;
-        const {path = ''} = getEntry(node) || {};
+        const {path = '', filesystem} = getEntry(node) || {};
+        const text = filesystem ? `Original path: ${path} (trash on ${filesystem})` : `Original path: ${path}`;
         
-        origin.textContent = path ? `Original path: ${path}` : '';
+        origin.textContent = path ? text : '';
         origin.title = path;
     }
     
@@ -112,15 +123,30 @@ export function createTrashPanel({CloudCmd, DOM}) {
             list,
             order,
             sortButton,
+            columns,
+            diskColumn,
         } = view;
         
         const previous = list.querySelector('.current-file')?.dataset.trashId || view.current;
         const ordered = [...entries.values()].toSorted((a, b) => order * (b.deletedAt.localeCompare(a.deletedAt) || a.id.localeCompare(b.id)));
         const rows = document.createDocumentFragment();
-        let current;
+        let withDisk = false;
         
         for (const entry of ordered) {
-            const node = row(entry);
+            if (entry.filesystem) {
+                withDisk = true;
+                break;
+            }
+        }
+        
+        let current;
+        
+        list.classList.toggle('trash-with-disk', withDisk);
+        columns.classList.toggle('trash-with-disk', withDisk);
+        diskColumn.hidden = !withDisk;
+        
+        for (const entry of ordered) {
+            const node = row(entry, withDisk);
             rows.append(node);
             
             if (entry.id === previous)
@@ -162,7 +188,10 @@ export function createTrashPanel({CloudCmd, DOM}) {
         const columns = element('div', 'trash-columns');
         const sortButton = button('Deleted at', sort);
         
-        columns.append(element('span', '', 'Name'), sortButton);
+        const diskColumn = element('span', '', 'Disk');
+        
+        diskColumn.hidden = true;
+        columns.append(element('span', '', 'Name'), diskColumn, sortButton);
         
         const list = element('ul', 'files trash-files');
         
@@ -178,6 +207,8 @@ export function createTrashPanel({CloudCmd, DOM}) {
             list,
             origin,
             sortButton,
+            columns,
+            diskColumn,
             order: 1,
         };
         setEntries(entries);

@@ -31,9 +31,19 @@
     padding: 0.15em 0.35em;
 }
 
+.trash-columns.trash-with-disk,
+.trash-row.trash-with-disk,
+.trash-with-disk .trash-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 14em) minmax(0, max-content);
+}
+
 .trash-columns {
     color: var(--column-color);
     font-weight: bold;
+}
+
+.trash-disk {
+    opacity: 0.7;
 }
 
 .trash-date {

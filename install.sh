@@ -18,8 +18,10 @@
 #
 # Papierkorb (CLOUDCMD_TRASH): Der Fork verschiebt gelöschte Dateien mit einem Umbenennen in den Papierkorb. Das geht nur
 # innerhalb EINES Dateisystems, und die echten Pfade müssen unter der Wurzel liegen (Verknüpfungen auf andere Orte lehnt
-# er ab). Liegt unter files-root ein anderes Dateisystem (eingehängte Disk), scheitert Löschen dort mit
-# "Cannot move to trash across filesystems" – die Datei bleibt unverändert. update.sh warnt in dem Fall.
+# er ab). Mit CLOUDCMD_TRASH_PER_FILESYSTEM=true (Standard dieses Skripts) legt er für jede unter files-root eingehängte
+# Disk einen eigenen Papierkorb an: den Ordner .Trash-<uid> oben in der Disk, nur für den Dienstbenutzer (Mode 700).
+# Die Disk muss dafür für den Dienstbenutzer beschreibbar sein. Ohne die Einstellung scheitert Löschen auf einer
+# anderen Disk mit "Cannot move to trash across filesystems" – die Datei bleibt unverändert. update.sh weist darauf hin.
 #
 # Voraussetzung: Node.js passend zu "engines" in package.json (derzeit 24.24 oder neuer), npm, git, curl.
 #
@@ -34,6 +36,7 @@
 #   FM_USER=name   ./install.sh                 # Anmeldename (Standard: der aufrufende Benutzer)
 #   ALLOW_FROM=192.168.1.0/24 PORT=3010 ./install.sh   # erlaubtes Netz für die UFW-Regel ('-' = keine Regel), Port
 #   TRASH=0 ./install.sh                        # Papierkorb ausgeschaltet (Löschen ist dann endgültig)
+#   TRASH_PER_FILESYSTEM=0 ./install.sh         # nur ein Papierkorb (Löschen auf anderen Disks scheitert dann)
 #   SUDOERS=0 ./install.sh                      # keine sudo-Regel anlegen (update.sh fragt dann nach dem Passwort)
 
 set -Eeuo pipefail
@@ -55,6 +58,7 @@ readonly DEFAULT_ALLOW_FROM='192.168.1.0/24'
 readonly UNIT_FILE="/etc/systemd/system/${SERVICE}.service"
 readonly SUDOERS="${SUDOERS:-1}"
 readonly TRASH="${TRASH:-1}"
+readonly TRASH_PER_FILESYSTEM="${TRASH_PER_FILESYSTEM:-1}"
 readonly SUDOERS_FILE="/etc/sudoers.d/${SERVICE}"
 # Anmeldepasswort: mindestens 8 Zeichen, ohne Anführungszeichen, Backslash, $, Leerzeichen und Backtick (steht
 # in der systemd-Umgebungsdatei in "…").
@@ -100,6 +104,7 @@ done
 [[ -d /run/systemd/system ]] || fail 'systemd ist auf diesem System nicht aktiv.'
 [[ "$initial_port" =~ ^[0-9]+$ ]] || fail "Ungültiger Port: $initial_port"
 [[ "$TRASH" =~ ^[01]$ ]] || fail 'TRASH muss 0 oder 1 sein.'
+[[ "$TRASH_PER_FILESYSTEM" =~ ^[01]$ ]] || fail 'TRASH_PER_FILESYSTEM muss 0 oder 1 sein.'
 
 run_user=$(id -un)
 run_group=$(id -gn)
@@ -167,6 +172,8 @@ if [[ ! -f "$ENV_FILE" ]]; then
   log "Erzeuge $ENV_FILE ..."
   trash_enabled=false
   if (( TRASH )); then trash_enabled=true; fi
+  trash_per_filesystem=false
+  if (( TRASH && TRASH_PER_FILESYSTEM )); then trash_per_filesystem=true; fi
   sudo install -o root -g "$run_group" -m 640 /dev/null "$ENV_FILE"
   # Über stdin, damit das Passwort nicht in der Prozessliste erscheint. Cloud Commander speichert nur einen Hash
   # im Speicher; im Klartext steht es allein in dieser Datei (root:${run_group}, 640).
@@ -188,6 +195,8 @@ CLOUDCMD_ROOT=${FILES_DIR}
 # Papierkorb: gleiches Dateisystem wie die gelöschten Dateien, außerhalb der Wurzel, Eigentümer = Dienstbenutzer, Mode 700
 CLOUDCMD_TRASH=${trash_enabled}
 CLOUDCMD_TRASH_PATH=${TRASH_DIR}
+# Für jede unter die Wurzel eingehängte Disk ein eigener Papierkorb (.Trash-<uid> oben in der Disk, Mode 700)
+CLOUDCMD_TRASH_PER_FILESYSTEM=${trash_per_filesystem}
 
 # Sicherheit
 CLOUDCMD_AUTH=true
@@ -357,10 +366,15 @@ Bedienung:     Tab wechselt das Fenster, F5 kopieren, F6 verschieben/umbenennen,
                Hochladen: im Menü (F9) oder per Drag & Drop auf das Fenster.
 Wurzel:        ${FILES_DIR}
                Hier die Archivordner bereitstellen. Für den Papierkorb müssen es ECHTE Ordner oder Mountpunkte sein
-               (keine Verknüpfungen) und auf demselben Dateisystem wie ${TRASH_DIR} liegen. Eine unter die Wurzel
-               eingehängte Disk (Proxmox: Mountpunkt mit mp=${FILES_DIR}/<Name>) hat ein eigenes Dateisystem:
-               Löschen dort scheitert, solange der Papierkorb an ist (update.sh meldet das).
+               (keine Verknüpfungen). Eine unter die Wurzel eingehängte Disk (Proxmox: Mountpunkt mit
+               mp=${FILES_DIR}/<Name>, oder BindPaths= in einem systemd-Drop-in) hat ein eigenes Dateisystem. Mit
+               CLOUDCMD_TRASH_PER_FILESYSTEM=true legt der Dienst dort einen Papierkorb .Trash-<uid> an; die Disk muss
+               für den Dienstbenutzer beschreibbar sein. Ohne die Einstellung scheitert Löschen dort (update.sh meldet das).
+               Der Ordner .Trash-<uid> liegt dann IN der Disk: Programme, die die Disk lesen, sollten Ordner mit Punkt am
+               Anfang überspringen.
 Papierkorb:    ${TRASH_DIR}   (Mode 700; im Menü des Fensters "Open Trash"; es gibt kein automatisches Leeren)
+               Eine bestehende ${ENV_FILE} bekommt die neue Zeile nicht von selbst: CLOUDCMD_TRASH_PER_FILESYSTEM=true
+               dort eintragen, dann: sudo systemctl restart ${SERVICE}
 Konfiguration: ${ENV_FILE}   (Anmeldedaten, Port, Papierkorb; danach: sudo systemctl restart ${SERVICE})
 Updates:       ${APP_DIR}/update.sh   (git pull, Abhängigkeiten, Browser-Dateien, Neustart, Prüfung)
 Dienststatus:  sudo systemctl status ${SERVICE}

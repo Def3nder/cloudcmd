@@ -1,10 +1,13 @@
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {join} from 'node:path';
+import process from 'node:process';
+import {join, sep} from 'node:path';
 import {tmpdir} from 'node:os';
 import {
+    chmod,
     mkdir,
     mkdtempDisposable,
+    readdir,
     readFile,
     realpath,
     rmdir,
@@ -15,12 +18,14 @@ import {tryToCatch} from 'try-to-catch';
 import {Server} from 'socket.io';
 import {io} from 'socket.io-client';
 import express from 'express';
-import {test} from 'supertape';
+import {test, stub} from 'supertape';
 import * as restafary from 'restafary';
+import {montag} from 'montag';
 import cloudcmd, {
     createConfigManager,
 } from './cloudcmd.js';
 import {createTrash} from './trash/index.js';
+import {parseMountInfo} from './trash/filesystem.js';
 
 async function withTrash(run) {
     await using fixture = await mkdtempDisposable(join(await realpath(tmpdir()), 'cloudcmd-trash-'));
@@ -173,6 +178,337 @@ test('trash: a missing original directory leaves the entry available for copy', 
         };
         
         t.deepEqual(result, expected);
+    });
+    
+    t.end();
+});
+
+const {getuid} = process;
+const trashName = `.Trash-${getuid ? getuid() : 'user'}`;
+const idWithPrefix = /^[a-f\d]{10}~item-[a-z\d]{6,}$/i;
+
+// The tmpdir is one filesystem, so a second one is simulated: everything
+// below root/disk reports another device and is the only mount point.
+async function withFilesystems(run, overrides = {}) {
+    await using fixture = await mkdtempDisposable(join(await realpath(tmpdir()), 'cloudcmd-trash-fs-'));
+    const root = join(fixture.path, 'files');
+    const trashPath = join(fixture.path, 'trash');
+    const disk = join(root, 'disk');
+    
+    await mkdir(root);
+    await mkdir(trashPath, {
+        mode: 0o700,
+    });
+    await mkdir(join(root, 'a'));
+    await mkdir(disk);
+    await mkdir(join(disk, 'sub'));
+    await writeFile(join(root, 'a', 'test.txt'), 'first');
+    await writeFile(join(disk, 'sub', 'test.txt'), 'disk');
+    
+    const deviceOf = async (path) => path === disk || path.startsWith(disk + sep) ? 2 : 1;
+    const options = {
+        root,
+        trashPath,
+        perFilesystem: true,
+        deviceOf,
+        mountPoints: stub().resolves(['/proc', root, disk]),
+        ...overrides,
+    };
+    
+    await run({
+        root,
+        trashPath,
+        disk,
+        options,
+        trash: createTrash(options),
+    });
+}
+
+test('trash: parseMountInfo returns the mount points and decodes escaped characters', (t) => {
+    const result = parseMountInfo(montag`
+        381 379 252:38 / /var/lib/webarchiv/audio rw,relatime shared:144 - ext4 /dev/mapper/disk--2 rw
+        382 379 252:39 / /mnt/my\\040disk rw,relatime shared:145 - ext4 /dev/sdb rw
+    
+    `);
+    
+    const expected = [
+        '/var/lib/webarchiv/audio',
+        '/mnt/my disk',
+    ];
+    
+    t.deepEqual(result, expected);
+    t.end();
+});
+
+test('trash: a file on another filesystem goes to the trash folder of that filesystem', async (t) => {
+    await withFilesystems(async ({disk, trash}) => {
+        await trash.remove(join(disk, 'sub', 'test.txt'));
+        const [entry] = await trash.list();
+        
+        const result = {
+            left: await readdir(join(disk, 'sub')),
+            folders: (await readdir(disk)).sort(),
+            path: entry.path,
+            filesystem: entry.filesystem,
+            prefixed: idWithPrefix.test(entry.id),
+        };
+        
+        const expected = {
+            left: [],
+            folders: [trashName, 'sub'].sort(),
+            path: '/disk/sub/test.txt',
+            filesystem: '/disk',
+            prefixed: true,
+        };
+        
+        t.deepEqual(result, expected);
+    });
+    
+    t.end();
+});
+
+test('trash: a file on the filesystem of the trash path stays in the trash path', async (t) => {
+    await withFilesystems(async ({root, disk, trashPath, trash}) => {
+        await trash.remove(join(root, 'a', 'test.txt'));
+        const [entry] = await trash.list();
+        
+        const result = {
+            stored: (await readdir(trashPath)).length,
+            diskFolders: await readdir(disk),
+            filesystem: entry.filesystem,
+            plainId: /^item-[a-z\d]{6,}$/i.test(entry.id),
+        };
+        
+        const expected = {
+            stored: 1,
+            diskFolders: ['sub'],
+            filesystem: undefined,
+            plainId: true,
+        };
+        
+        t.deepEqual(result, expected);
+    });
+    
+    t.end();
+});
+
+test('trash: without the setting every delete goes to the trash path', async (t) => {
+    await withFilesystems(async ({disk, trashPath, trash}) => {
+        await trash.remove(join(disk, 'sub', 'test.txt'));
+        
+        const result = {
+            stored: (await readdir(trashPath)).length,
+            diskFolders: await readdir(disk),
+        };
+        
+        const expected = {
+            stored: 1,
+            diskFolders: ['sub'],
+        };
+        
+        t.deepEqual(result, expected);
+    }, {
+        perFilesystem: false,
+    });
+    
+    t.end();
+});
+
+test('trash: lists both trash folders and restores entries of each', async (t) => {
+    await withFilesystems(async ({root, disk, trash}) => {
+        await trash.remove(join(root, 'a', 'test.txt'));
+        await trash.remove(join(disk, 'sub'), ['test.txt']);
+        const entries = await trash.list();
+        
+        for (const {id} of entries)
+            await trash.restore(id);
+        
+        const result = {
+            paths: entries
+                .map(({path}) => path)
+                .sort(),
+            first: await readFile(join(root, 'a', 'test.txt'), 'utf8'),
+            second: await readFile(join(disk, 'sub', 'test.txt'), 'utf8'),
+            left: await trash.list(),
+        };
+        
+        const expected = {
+            paths: ['/a/test.txt', '/disk/sub/test.txt'],
+            first: 'first',
+            second: 'disk',
+            left: [],
+        };
+        
+        t.deepEqual(result, expected);
+    });
+    
+    t.end();
+});
+
+test('trash: copies an entry of another filesystem and keeps it', async (t) => {
+    await withFilesystems(async ({root, trash}) => {
+        await trash.remove(join(root, 'disk', 'sub', 'test.txt'));
+        const [entry] = await trash.list();
+        
+        await mkdir(join(root, 'out'));
+        await trash.copy(entry.id, '/out');
+        
+        const result = {
+            copy: await readFile(join(root, 'out', 'test.txt'), 'utf8'),
+            kept: await trash.list(),
+        };
+        
+        const expected = {
+            copy: 'disk',
+            kept: [entry],
+        };
+        
+        t.deepEqual(result, expected);
+    });
+    
+    t.end();
+});
+
+test('trash: a mount point of the same filesystem as the trash path needs no folder of its own', async (t) => {
+    await withFilesystems(async ({disk, trashPath, trash}) => {
+        await trash.remove(join(disk, 'sub', 'test.txt'));
+        
+        const result = {
+            stored: (await readdir(trashPath)).length,
+            diskFolders: await readdir(disk),
+        };
+        
+        const expected = {
+            stored: 1,
+            diskFolders: ['sub'],
+        };
+        
+        t.deepEqual(result, expected);
+    }, {
+        deviceOf: stub().resolves(1),
+    });
+    
+    t.end();
+});
+
+test('trash: a link in place of the trash folder is refused and the file stays', async (t) => {
+    await withFilesystems(async ({disk, trashPath, trash}) => {
+        await symlink(trashPath, join(disk, trashName), 'junction');
+        const [error] = await tryToCatch(trash.remove, join(disk, 'sub', 'test.txt'));
+        
+        const result = {
+            code: error.code,
+            kept: await readFile(join(disk, 'sub', 'test.txt'), 'utf8'),
+            stored: await readdir(trashPath),
+        };
+        
+        const expected = {
+            code: 'EACCES',
+            kept: 'disk',
+            stored: [],
+        };
+        
+        t.deepEqual(result, expected);
+    });
+    
+    t.end();
+});
+
+test('trash: a file in place of the trash folder is refused and the file stays', async (t) => {
+    await withFilesystems(async ({disk, trash}) => {
+        await writeFile(join(disk, trashName), 'not a folder');
+        const [error] = await tryToCatch(trash.remove, join(disk, 'sub', 'test.txt'));
+        
+        const result = [error.code, await readFile(join(disk, 'sub', 'test.txt'), 'utf8')];
+        
+        const expected = [
+            'EACCES',
+            'disk',
+        ];
+        
+        t.deepEqual(result, expected);
+    });
+    
+    t.end();
+});
+
+if (getuid)
+    test('trash: a trash folder open to the group is refused', async (t) => {
+        await withFilesystems(async ({disk, trash}) => {
+            await mkdir(join(disk, trashName), {
+                mode: 0o700,
+            });
+            await chmod(join(disk, trashName), 0o750);
+            const [error] = await tryToCatch(trash.remove, join(disk, 'sub', 'test.txt'));
+            
+            t.equal(error.code, 'EACCES');
+        });
+        
+        t.end();
+    });
+
+if (getuid && getuid())
+    test('trash: a filesystem that cannot hold a trash folder keeps the file and reports it', async (t) => {
+        await withFilesystems(async ({disk, trash}) => {
+            await chmod(disk, 0o500);
+            const [error] = await tryToCatch(trash.remove, join(disk, 'sub', 'test.txt'));
+            
+            await chmod(disk, 0o700);
+            
+            const result = [error.code, await readFile(join(disk, 'sub', 'test.txt'), 'utf8')];
+            const expected = [
+                'ENOTRASH',
+                'disk',
+            ];
+            
+            t.deepEqual(result, expected);
+        });
+        
+        t.end();
+    });
+
+test('trash: the trash folder and its content cannot be moved to trash', async (t) => {
+    await withFilesystems(async ({disk, trash}) => {
+        await trash.remove(join(disk, 'sub', 'test.txt'));
+        const [folderError] = await tryToCatch(trash.remove, join(disk, trashName));
+        const [item] = await readdir(join(disk, trashName));
+        const [itemError] = await tryToCatch(trash.remove, join(disk, trashName), [item]);
+        
+        const result = [folderError.code, itemError.code];
+        const expected = [
+            'EPERM',
+            'EPERM',
+        ];
+        
+        t.deepEqual(result, expected);
+    });
+    
+    t.end();
+});
+
+test('trash: an entry of a filesystem that is no longer listed is not found', async (t) => {
+    await withFilesystems(async ({disk, options, trash}) => {
+        await trash.remove(join(disk, 'sub', 'test.txt'));
+        const [entry] = await trash.list();
+        
+        const other = createTrash({
+            ...options,
+            mountPoints: stub().resolves([]),
+        });
+        
+        const [error] = await tryToCatch(other.restore, entry.id);
+        
+        t.equal(error.code, 'ENOENT');
+    });
+    
+    t.end();
+});
+
+test('trash: rejects an ID with a malformed filesystem prefix', async (t) => {
+    await withFilesystems(async ({trash}) => {
+        const [error] = await tryToCatch(trash.restore, 'zzzzzzzzzz~item-abcdef');
+        
+        t.equal(error.code, 'EINVAL');
     });
     
     t.end();

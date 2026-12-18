@@ -106,6 +106,7 @@ function initTrash(config) {
     return createTrash({
         root: config('root'),
         trashPath: config('trashPath'),
+        perFilesystem: config('trashPerFilesystem'),
         publicPath: DIR_ROOT,
     });
 }

@@ -39,11 +39,12 @@ cd /opt/cloudcmd && ./install.sh
 `install.sh` creates `/var/lib/cloudcmd/files-root` (the file panel root),
 `/var/lib/cloudcmd/trash` (mode 0700, owned by the service account) and
 `/var/lib/cloudcmd/home`, writes `/etc/cloudcmd/cloudcmd.env` (login required,
-console, terminal and config dialog off, trash on), installs the systemd unit
+console, terminal and config dialog off, trash on, one trash for each disk), installs the systemd unit
 `cloudcmd` (it may write only below `/var/lib/cloudcmd`), a sudo rule for
 starting and stopping just that service, and a UFW rule for your LAN (default
 `192.168.1.0/24`, port 3010), then runs `update.sh`. Set a password with
-`FM_PASSWORD=…`, skip the trash with `TRASH=0`.
+`FM_PASSWORD=…`, skip the trash with `TRASH=0` and use a single trash with
+`TRASH_PER_FILESYSTEM=0`.
 
 `update.sh` pulls `master`, runs `npm install --include=dev` (npm builds the browser
 assets with the `prepare` script, a few minutes), prunes the build tools, restarts
@@ -52,10 +53,24 @@ that the root is readable and that the trash answers. `FORCE=1 ./update.sh` runs
 even without a new commit.
 
 Keep Cloud Commander in the LAN or behind a VPN. It can write and delete
-everything in the root. The trash only works for files on the same filesystem as
-`/var/lib/cloudcmd/trash`; a disk mounted below `files-root` has its own filesystem,
-so deleting there fails with "Cannot move to trash across filesystems" (the file
-stays). `update.sh` reports such cases.
+everything in the root. A disk mounted below `files-root` has its own filesystem.
+With `CLOUDCMD_TRASH_PER_FILESYSTEM=true` (the default of `install.sh`) deleting
+there moves the item into the trash of that disk, see
+[Trash for each filesystem](#trash-for-each-filesystem). Without it deleting there
+fails with "Cannot move to trash across filesystems" (the file stays). An
+existing `/etc/cloudcmd/cloudcmd.env` is not rewritten: add
+`CLOUDCMD_TRASH_PER_FILESYSTEM=true` to it and restart the service.
+`update.sh` reports such cases for the folders directly below the root.
+
+To put disks below the root without Proxmox mount points, add a systemd drop-in
+with `sudo systemctl edit cloudcmd`. Create each target folder first:
+
+```ini
+[Service]
+BindPaths=/var/lib/webarchiv/www:/var/lib/cloudcmd/files-root/webarchiv/www
+BindPaths=/var/lib/webarchiv/audio:/var/lib/cloudcmd/files-root/webarchiv/audio
+ReadWritePaths=/var/lib/webarchiv/www /var/lib/webarchiv/audio
+```
 
 #### By hand
 
@@ -129,7 +144,8 @@ Use a persistent volume for the trash. Trash requires a version of
 `restafary` that exports `supportsRemoveHook`.
 
 With trash enabled, file panel deletes and HTTP DELETE requests move items
-into the trash. A move across filesystems fails with the original intact.
+into the trash. A move across filesystems fails with the original intact,
+unless the trash is kept for each filesystem.
 
 Choose **Open Trash** from a panel's context menu. The list shows when each
 item was deleted, and the original path of the selected item appears below
@@ -150,6 +166,36 @@ Send POST requests with `Content-Type: application/json`.
 Restore copies the contents before removing the trash entry. A failed
 directory transfer can leave a partial destination, with the original entry
 still in the trash. This API has no automatic purge.
+
+#### Trash for each filesystem
+
+Moving an item into the trash is a rename, which only works within one
+filesystem. Set `trashPerFilesystem: true`, start with `--trash-per-filesystem`
+or set `CLOUDCMD_TRASH_PER_FILESYSTEM=true` and each filesystem mounted below
+the root gets its own trash: a folder `.Trash-<uid>` (the user ID of the
+server user) at the top of that filesystem, private to the server user (mode
+`0700`). `trashPath` stays the trash of the filesystem it is on. The setting is
+off by default and only the server configuration can change it. It needs Linux,
+because the mount points come from `/proc/self/mountinfo` of the server
+process, which includes bind mounts of a systemd unit.
+
+- A mount point of the same filesystem as its parent, for example a bind mount
+  of a folder, has no trash of its own.
+- The trash folder is created on the first delete. If it cannot be created
+  because the disk is read-only, full or not writable for the server user, the
+  delete fails and the original stays. Nothing is deleted for good.
+- An existing `.Trash-<uid>` that is a link, not a directory, owned by someone
+  else or open to the group or others is refused.
+- The folder lies inside the root and shows in the file panel when dot files
+  are shown. Moving that folder or anything in it to the trash is refused. Other programs that
+  read the disk should skip folders that start with a dot.
+- **Open Trash** lists the entries of all trash folders together. Entries of
+  another filesystem show the folder where the trash lives, and their IDs start
+  with a ten character hash of that folder's path, for example
+  `3fa9c01b27~item-a1b2c3`. The server finds the trash folder from the ID and
+  never trusts a path from the client.
+- Restore and copy work as before. Restore needs the original directory on the
+  same filesystem as the entry, which is where the entry was deleted.
 
 ### View
 

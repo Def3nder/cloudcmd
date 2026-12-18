@@ -95,6 +95,7 @@ const yargsOptions = {
         'log',
         'zip',
         'trash',
+        'trash-per-filesystem',
     ],
     default: {
         'server': true,
@@ -112,6 +113,7 @@ const yargsOptions = {
         'root': choose(env.parse('root'), config('root')),
         'trash': choose(env.bool('trash'), config('trash')),
         'trash-path': choose(env.parse('trash_path'), config('trashPath')),
+        'trash-per-filesystem': choose(env.bool('trash_per_filesystem'), config('trashPerFilesystem')),
         'prefix': choose(env.parse('prefix'), config('prefix')),
         'console': choose(env.bool('console'), config('console')),
         'contact': choose(env.bool('contact'), config('contact')),
@@ -208,6 +210,7 @@ async function main() {
     config('root', args.root || '/');
     config('trash', args.trash);
     config('trashPath', args.trashPath);
+    config('trashPerFilesystem', args.trashPerFilesystem);
     config('vim', args.vim);
     config('theme', args.theme);
     config('columns', args.columns);

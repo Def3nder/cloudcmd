@@ -1,7 +1,9 @@
+import {createHash} from 'node:crypto';
 import {lstatSync, realpathSync} from 'node:fs';
 import process from 'node:process';
 import {
     lstat,
+    mkdir,
     mkdtemp,
     readdir,
     readFile,
@@ -22,12 +24,17 @@ import {
 } from 'node:path';
 import {tryToCatch} from 'try-to-catch';
 import {transfer} from './transfer.js';
+import {
+    deviceOf as defaultDeviceOf,
+    readMountPoints,
+} from './filesystem.js';
 
 const isUndefined = (a) => typeof a === 'undefined';
 
 const {getuid, platform} = process;
 const isWindows = platform === 'win32';
-const itemId = /^item-[a-z\d]{6,}$/i;
+const itemName = /^item-[a-z\d]{6,}$/i;
+const entryId = /^(?:([a-f\d]{10})~)?(item-[a-z\d]{6,})$/i;
 const isString = (a) => typeof a === 'string';
 
 export function trashError(code, message) {
@@ -91,34 +98,59 @@ async function exists(path) {
     return true;
 }
 
-export function createTrash({root, trashPath, publicPath}) {
+// The IDs of trash entries on another filesystem start with a short hash of
+// the mount point, so an ID says where the entry lives without trusting a path.
+const hashOf = (filesystem) => createHash('sha256')
+    .update(filesystem)
+    .digest('hex')
+    .slice(0, 10);
+
+export function createTrash({root, trashPath, publicPath, perFilesystem = false, deviceOf = defaultDeviceOf, mountPoints = readMountPoints}) {
     if (!isString(trashPath) || !isAbsolute(trashPath))
         throw Error('trashPath must be an absolute path');
     
     if (isWindows && root === '/')
         throw Error('Trash requires a file panel root on one drive');
     
+    if (perFilesystem && mountPoints === readMountPoints && platform !== 'linux')
+        throw Error('A trash for each filesystem requires Linux');
+    
     const rootPath = resolve(root);
     const realRoot = realpathSync(rootPath);
+    const realPublic = publicPath && realpathSync(publicPath);
     const storage = realpathSync(trashPath);
     const storageStat = lstatSync(storage);
     
     if (!lstatSync(realRoot).isDirectory() || !storageStat.isDirectory())
         throw Error('The file panel root and trashPath must be directories');
     
-    if (overlaps(realRoot, storage) || publicPath && overlaps(realpathSync(publicPath), storage))
+    if (overlaps(realRoot, storage) || realPublic && overlaps(realPublic, storage))
         throw Error('trashPath must be separate from the file panel root and the application files');
     
     if (getuid && (storageStat.uid !== getuid() || storageStat.mode & 0o077))
         throw Error('trashPath must be owned by the server user with permissions 0700');
     
     const busy = new Set();
+    const trashName = `.Trash-${getuid ? getuid() : 'user'}`;
+    let storageDevice;
     
     async function checkStorage() {
         const info = await lstat(storage);
         
         if (!info.isDirectory() || info.dev !== storageStat.dev || info.ino !== storageStat.ino || getuid && (info.uid !== getuid() || info.mode & 0o077))
             throw trashError('EACCES', 'The trash directory has changed');
+    }
+    
+    const main = {
+        dir: storage,
+        prefix: '',
+    };
+    
+    async function getStorageDevice() {
+        if (isUndefined(storageDevice))
+            storageDevice = await deviceOf(storage);
+        
+        return storageDevice;
     }
     
     async function checkDir(dir) {
@@ -128,6 +160,116 @@ export function createTrash({root, trashPath, publicPath}) {
             throw trashError('EACCES', 'Directory is outside the file panel root or is not a directory');
         
         return canonical;
+    }
+    
+    // A trash directory on the filesystem of a mount point below the root
+    async function filesystemStore(mount) {
+        const filesystem = '/' + relative(realRoot, mount)
+            .split(sep)
+            .join('/');
+        
+        return {
+            dir: join(mount, trashName),
+            device: await deviceOf(mount),
+            filesystem,
+            prefix: hashOf(filesystem),
+        };
+    }
+    
+    // Not a link, owned by the server user, private, and on the filesystem it
+    // is meant for. The inode is not pinned, it may be deleted and created again.
+    async function checkFilesystemStore(store) {
+        const info = await lstat(store.dir);
+        
+        if (!info.isDirectory() || getuid && (info.uid !== getuid() || info.mode & 0o077) || store.device !== await deviceOf(store.dir))
+            throw trashError('EACCES', `The trash folder on ${store.filesystem} is not private to the server user`);
+        
+        if (realPublic && overlaps(realPublic, store.dir))
+            throw trashError('EACCES', 'The trash folder must be separate from the application files');
+    }
+    
+    async function openFilesystemStore(mount) {
+        const store = await filesystemStore(mount);
+        const [error] = await tryToCatch(checkFilesystemStore, store);
+        
+        if (error?.code !== 'ENOENT') {
+            if (error)
+                throw error;
+            
+            return store;
+        }
+        
+        const [mkdirError] = await tryToCatch(mkdir, store.dir, {
+            mode: 0o700,
+        });
+        
+        if (mkdirError && mkdirError.code !== 'EEXIST')
+            throw trashError('ENOTRASH', `Cannot create a trash folder on ${store.filesystem}: ${mkdirError.code}`);
+        
+        await checkFilesystemStore(store);
+        
+        return store;
+    }
+    
+    // The mount point of the filesystem a directory is on, or the root
+    async function mountOf(directory) {
+        const device = await deviceOf(directory);
+        let mount = directory;
+        
+        while (mount !== realRoot && device === await deviceOf(dirname(mount)))
+            mount = dirname(mount);
+        
+        return mount;
+    }
+    
+    async function locate(directory) {
+        if (!perFilesystem || await deviceOf(directory) === await getStorageDevice())
+            return main;
+        
+        return await openFilesystemStore(await mountOf(directory));
+    }
+    
+    // The trash folders that exist below the root. A mount point of the same
+    // filesystem as its parent or as trashPath has no trash of its own.
+    async function discover() {
+        if (!perFilesystem)
+            return [];
+        
+        const stores = [];
+        const seen = new Set();
+        const mainDevice = await getStorageDevice();
+        
+        for (const mount of new Set(await mountPoints())) {
+            if (!contains(realRoot, mount))
+                continue;
+            
+            const [error, found] = await tryToCatch(findStore, mount, mainDevice);
+            
+            if (error || !found || seen.has(found.key))
+                continue;
+            
+            seen.add(found.key);
+            stores.push(found.store);
+        }
+        
+        return stores;
+    }
+    
+    async function findStore(mount, mainDevice) {
+        const device = await deviceOf(mount);
+        
+        if (device === mainDevice || mount !== realRoot && device === await deviceOf(dirname(mount)))
+            return null;
+        
+        const store = await filesystemStore(mount);
+        
+        await checkFilesystemStore(store);
+        const {dev, ino} = await lstat(store.dir);
+        
+        return {
+            store,
+            key: `${dev}:${ino}`,
+        };
     }
     
     async function move(source) {
@@ -148,7 +290,11 @@ export function createTrash({root, trashPath, publicPath}) {
         if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink())
             throw trashError('ENOTSUP', 'This file type cannot be moved to trash');
         
-        const dir = await mkdtemp(join(storage, 'item-'));
+        if (perFilesystem && relative(realRoot, from).split(sep).includes(trashName))
+            throw trashError('EPERM', 'Cannot move a trash folder or its content to trash');
+        
+        const store = await locate(parent);
+        const dir = await mkdtemp(join(store.dir, 'item-'));
         const payload = join(dir, 'payload');
         
         const data = {
@@ -201,11 +347,36 @@ export function createTrash({root, trashPath, publicPath}) {
             throw error;
     }
     
-    async function read(id) {
-        if (!isString(id) || !itemId.test(id))
+    async function locateEntry(id) {
+        const match = isString(id) && entryId.exec(id);
+        
+        if (!match)
             throw trashError('EINVAL', 'Invalid trash entry ID');
         
-        const dir = join(storage, id);
+        const [, prefix, name] = match;
+        
+        if (!prefix) {
+            await checkStorage();
+            return {
+                store: main,
+                name,
+            };
+        }
+        
+        const stores = await discover();
+        const store = stores.find((a) => a.prefix === prefix.toLowerCase());
+        
+        if (!store)
+            throw trashError('ENOENT', 'Trash entry not found');
+        
+        return {
+            store,
+            name,
+        };
+    }
+    
+    async function read(store, name) {
+        const dir = join(store.dir, name);
         const payload = join(dir, 'payload');
         const info = await lstat(dir);
         
@@ -218,20 +389,23 @@ export function createTrash({root, trashPath, publicPath}) {
             throw trashError('ENOENT', 'Trash entry not found');
         
         const parts = splitPath(record.path);
-        const name = parts.pop();
+        const entryName = parts.pop();
         
-        checkName(name);
+        checkName(entryName);
         
         if (!isString(record.deletedAt) || !Number.isFinite(Date.parse(record.deletedAt)))
             throw trashError('EIO', 'Invalid trash entry metadata');
         
         const entry = {
-            id,
-            name,
+            id: store.prefix ? `${store.prefix}~${name}` : name,
+            name: entryName,
             path: record.path,
             deletedAt: record.deletedAt,
             type: record.type,
             size: record.size,
+            ...store.filesystem && {
+                filesystem: store.filesystem,
+            },
         };
         
         return {
@@ -242,36 +416,53 @@ export function createTrash({root, trashPath, publicPath}) {
         };
     }
     
-    async function list() {
-        await checkStorage();
+    async function listStore(store) {
+        const [error, names] = await tryToCatch(readdir, store.dir);
         const result = [];
         
-        for (const id of await readdir(storage)) {
-            if (!itemId.test(id))
+        if (error?.code === 'ENOENT' && store !== main)
+            return result;
+        
+        if (error)
+            throw error;
+        
+        for (const name of names) {
+            if (!itemName.test(name))
                 continue;
             
-            const [error, data] = await tryToCatch(read, id);
+            const [readError, data] = await tryToCatch(read, store, name);
             
-            if (error?.code === 'ENOENT')
+            if (readError?.code === 'ENOENT')
                 continue;
             
-            if (error)
-                throw error;
+            if (readError)
+                throw readError;
             
             result.push(data.entry);
         }
+        
+        return result;
+    }
+    
+    async function list() {
+        await checkStorage();
+        const result = await listStore(main);
+        
+        for (const store of await discover())
+            result.push(...await listStore(store));
         
         return result.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt) || a.id.localeCompare(b.id));
     }
     
     async function transferEntry(id, to, restore) {
-        await checkStorage();
+        const {store, name} = await locateEntry(id);
         const {
             dir,
             payload,
             entry,
             parts,
-        } = await read(id);
+        } = await read(store, name);
+        
         const target = restore ? parts : splitPath(to);
         const destinationDir = await checkDir(join(realRoot, ...target));
         const destination = join(destinationDir, entry.name);
@@ -282,7 +473,7 @@ export function createTrash({root, trashPath, publicPath}) {
         await transfer(payload, destination);
         
         if (restore) {
-            const retired = join(storage, `restored-${id}`);
+            const retired = join(store.dir, `restored-${name}`);
             await rename(dir, retired);
             await tryToCatch(rm, retired, {
                 recursive: true,

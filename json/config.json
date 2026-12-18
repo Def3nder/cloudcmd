@@ -20,6 +20,7 @@
     "root": "/",
     "trash": false,
     "trashPath": "",
+    "trashPerFilesystem": false,
     "prefix": "",
     "prefixSocket": "",
     "contact": true,

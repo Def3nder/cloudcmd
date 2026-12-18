@@ -39,7 +39,7 @@ const formatMsg = currify((a, b) => CloudFunc.formatMsg(a, b));
 const {apiURL} = CloudFunc;
 
 export function isServerSetting(config, name) {
-    return name === 'trash' || name === 'trashPath' || name === 'root' && config('trash');
+    return name === 'trash' || name === 'trashPath' || name === 'trashPerFilesystem' || name === 'root' && config('trash');
 }
 
 export const getPublicConfig = (config) => omit(config('*'), ['trashPath']);
